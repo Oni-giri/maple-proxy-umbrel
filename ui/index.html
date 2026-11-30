@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Maple Proxy</title>
+<style>
+  :root { color-scheme: light dark; --bg:#f6f5f2; --card:#fff; --fg:#1d1d1b; --mute:#6b6a66; --line:#e4e2dc; --ok:#1f8a4c; --warn:#b5651d; --bad:#c0392b; --accent:#2f5d50; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#141413; --card:#1e1e1c; --fg:#f0efe9; --mute:#9a9891; --line:#2f2e2b; --accent:#7fb8a4; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width:680px; margin:0 auto; padding:32px 16px 60px; }
+  h1 { font-size:22px; margin:0 0 4px; }
+  .sub { color:var(--mute); margin:0 0 24px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:18px 20px; margin-bottom:16px; }
+  .card h2 { font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--mute); margin:0 0 12px; }
+  .banner { border-radius:10px; padding:12px 14px; margin-bottom:16px; border:1px solid var(--warn); color:var(--fg); background:color-mix(in srgb, var(--warn) 12%, transparent); }
+  .status { display:flex; gap:10px; align-items:flex-start; }
+  .dot { width:10px; height:10px; border-radius:50%; margin-top:7px; flex:none; background:var(--mute); }
+  .ok .dot { background:var(--ok); } .warn .dot { background:var(--warn); } .bad .dot { background:var(--bad); }
+  .field { margin-bottom:12px; } .field:last-child { margin-bottom:0; }
+  label { display:block; font-size:13px; color:var(--mute); margin-bottom:4px; }
+  .row { display:flex; gap:8px; }
+  code, input, textarea { font:13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  input, textarea, select { width:100%; min-width:0; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--fg); }
+  .row input { flex:1; width:auto; }
+  textarea { min-height:90px; resize:vertical; }
+  button { padding:8px 12px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--fg); cursor:pointer; font:inherit; font-size:13px; white-space:nowrap; }
+  button:hover:not(:disabled) { border-color:var(--mute); }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  .choices { display:grid; gap:8px; margin-bottom:14px; }
+  .choice { display:flex; gap:10px; align-items:flex-start; border:1px solid var(--line); border-radius:10px; padding:10px 12px; cursor:pointer; color:var(--fg); font-size:14px; margin:0; }
+  .choice input { width:auto; margin-top:4px; }
+  .choice small { display:block; color:var(--mute); font-size:13px; }
+  .models { margin-top:10px; display:flex; flex-wrap:wrap; gap:6px; }
+  .models code { background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:2px 6px; }
+  .hint { color:var(--mute); font-size:13px; margin:6px 0 0; }
+  .msg { margin-top:10px; font-size:14px; }
+  .msg.bad { color:var(--bad); } .msg.ok { color:var(--ok); }
+  .actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:14px; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Maple Proxy</h1>
+  <p class="sub">An OpenAI-compatible endpoint for Maple's private, end-to-end encrypted models.</p>
+
+  <div id="httpWarn" class="banner" hidden>
+    <strong>You opened this page over plain http://.</strong>
+    Prompts, answers and API keys sent to <code>http://</code> cross your network unencrypted; Maple's own encryption only starts at the proxy on your Umbrel. Open this page and point clients at the <code>https://</code> address instead. Changing the key source is only allowed over https.
+  </div>
+
+  <section class="card">
+    <h2>Status</h2>
+    <div id="status" class="status"><span class="dot"></span><div><strong>Checking…</strong></div></div>
+  </section>
+
+  <section class="card">
+    <h2>Connect an OpenAI client</h2>
+    <div class="field">
+      <label for="base">Base URL</label>
+      <div class="row"><input id="base" readonly><button data-copy="base">Copy</button></div>
+    </div>
+    <div class="field">
+      <label for="internal">From another app on this Umbrel</label>
+      <div class="row"><input id="internal" readonly value="http://yakitori-maple-proxy_web_1:8080/v1"><button data-copy="internal">Copy</button></div>
+    </div>
+    <p class="hint" id="keyHintSaved" hidden>API key: the <strong>app password</strong> umbrelOS shows for Maple Proxy. It only works for the model API, never for this page. Your Maple key stays on the Umbrel.</p>
+    <p class="hint" id="keyHintClient">API key: each client sends <strong>its own Maple API key</strong>. Nothing is stored on the Umbrel.</p>
+  </section>
+
+  <section class="card">
+    <h2>Maple key source</h2>
+    <div class="choices" role="radiogroup">
+      <label class="choice"><input type="radio" name="mode" value="client"><span>Clients provide their own key<small>No setup and no stored credential. Each client sends its own Maple API key.</small></span></label>
+      <label class="choice"><input type="radio" name="mode" value="local"><span>Save on this Umbrel<small>The key is encrypted with a key derived from this device's seed. Clients use the app password instead.</small></span></label>
+      <label class="choice"><input type="radio" name="mode" value="infisical"><span>Use Infisical<small>The key is read from Infisical with a read-only machine identity and kept in memory only.</small></span></label>
+    </div>
+
+    <div id="form-client" class="mode-form" hidden>
+      <p class="hint">Switching to this mode deletes any saved Maple key or Infisical identity from this Umbrel.</p>
+    </div>
+
+    <div id="form-local" class="mode-form" hidden>
+      <div class="field">
+        <label for="mapleKey">Maple API key</label>
+        <input id="mapleKey" type="password" autocomplete="off" spellcheck="false" placeholder="Paste a key from your Maple account">
+        <p class="hint">Stored encrypted under this app's data folder. A full copy of the Umbrel's disk (seed and data together) can still recover it; restoring only the app data onto another device cannot, and you will need to enter it again.</p>
+      </div>
+    </div>
+
+    <div id="form-infisical" class="mode-form" hidden>
+      <div class="field">
+        <label>Where Infisical runs</label>
+        <div class="choices">
+          <label class="choice"><input type="radio" name="loc" value="umbrel"><span>On this Umbrel<small>Uses <code id="onUmbrelUrl">http://yakitori-infisical_backend_1:8080</code> directly over Umbrel's shared Docker network, without TLS. Choose this only if you trust this Umbrel and the apps on it.</small></span></label>
+          <label class="choice"><input type="radio" name="loc" value="remote"><span>On another device<small>HTTPS only, including another Umbrel on your network. The hostname is always verified.</small></span></label>
+        </div>
+      </div>
+      <div id="remoteFields" hidden>
+        <div class="field"><label for="ifUrl">Infisical URL</label><input id="ifUrl" placeholder="https://infisical.example.com" spellcheck="false"></div>
+        <div class="field"><label for="ifCa">CA certificate (optional, PEM)</label><textarea id="ifCa" spellcheck="false" placeholder="-----BEGIN CERTIFICATE-----"></textarea><p class="hint">Only for a private CA. Public certificates need nothing here.</p></div>
+      </div>
+      <div class="field"><label for="ifProject">Project ID</label><input id="ifProject" spellcheck="false"></div>
+      <div class="field"><label for="ifEnv">Environment slug</label><input id="ifEnv" placeholder="prod" spellcheck="false"></div>
+      <div class="field"><label for="ifPath">Secret path</label><input id="ifPath" placeholder="/" spellcheck="false"></div>
+      <div class="field"><label for="ifName">Secret name</label><input id="ifName" placeholder="MAPLE_API_KEY" spellcheck="false"></div>
+      <div class="field"><label for="ifClientId">Machine identity client ID</label><input id="ifClientId" autocomplete="off" spellcheck="false"></div>
+      <div class="field"><label for="ifClientSecret">Machine identity client secret</label><input id="ifClientSecret" type="password" autocomplete="off" spellcheck="false"><p class="hint">Give the identity read access to this one secret only. Its client secret is stored encrypted like a saved key.</p></div>
+    </div>
+
+    <div class="actions">
+      <button id="save" class="primary">Test and save</button>
+    </div>
+    <div id="saveMsg" class="msg" role="status"></div>
+  </section>
+</main>
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var secure = location.protocol === "https:";
+  var state = null;
+
+  $("httpWarn").hidden = secure;
+  $("base").value = "https://" + location.host + "/v1";
+
+  // Copy with a fallback: the Clipboard API is missing on http:// pages and
+  // can be refused; then select the text and ask for a manual copy.
+  document.querySelectorAll("[data-copy]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      var input = $(b.getAttribute("data-copy"));
+      var done = function (t) { b.textContent = t; setTimeout(function () { b.textContent = "Copy"; }, 1600); };
+      var manual = function () { input.focus(); input.select(); done("Press Ctrl+C"); };
+      if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(input.value).then(function () { done("Copied"); }, manual);
+      } else { manual(); }
+    });
+  });
+
+  function show(cls, title, detail) {
+    var s = $("status");
+    s.className = "status " + cls;
+    s.innerHTML = '<span class="dot"></span><div><strong></strong><div class="detail"></div></div>';
+    s.querySelector("strong").textContent = title;
+    if (detail) s.querySelector(".detail").appendChild(detail);
+  }
+  function hint(text) { var p = document.createElement("p"); p.className = "hint"; p.textContent = text; return p; }
+
+  function selectedMode() { var r = document.querySelector('input[name="mode"]:checked'); return r ? r.value : "client"; }
+  function selectedLoc() { var r = document.querySelector('input[name="loc"]:checked'); return r ? r.value : "umbrel"; }
+
+  function renderForms() {
+    var m = selectedMode();
+    ["client", "local", "infisical"].forEach(function (k) { $("form-" + k).hidden = k !== m; });
+    $("remoteFields").hidden = selectedLoc() !== "remote";
+    var active = state && state.mode;
+    $("save").textContent = m === "client" ? "Switch to client keys" : (m === active ? "Test and replace" : "Test and save");
+    $("save").disabled = !secure || (m !== "client" && state && !state.canSave) || (m === "client" && active === "client" && state.status === "client");
+  }
+  document.querySelectorAll('input[name="mode"], input[name="loc"]').forEach(function (r) { r.addEventListener("change", renderForms); });
+
+  var sourceNames = { client: "Clients provide their own key", local: "Saved on this Umbrel", infisical: "Infisical" };
+
+  function load() {
+    fetch("/api/state", { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (s) {
+      state = s;
+      $("onUmbrelUrl").textContent = s.infisicalOnUmbrelUrl;
+      document.querySelector('input[name="mode"][value="' + (s.mode || "client") + '"]').checked = true;
+      if (s.infisical) {
+        document.querySelector('input[name="loc"][value="' + s.infisical.location + '"]').checked = true;
+        $("ifUrl").value = s.infisical.url || "";
+        $("ifProject").value = s.infisical.projectId || "";
+        $("ifEnv").value = s.infisical.environment || "";
+        $("ifPath").value = s.infisical.secretPath || "";
+        $("ifName").value = s.infisical.secretName || "";
+        $("ifCa").placeholder = s.infisical.customCa ? "A CA certificate is saved. Paste it again when replacing." : "-----BEGIN CERTIFICATE-----";
+      } else if (!document.querySelector('input[name="loc"]:checked')) {
+        document.querySelector('input[name="loc"][value="umbrel"]').checked = true;
+      }
+      var saved = s.mode !== "client";
+      $("keyHintSaved").hidden = !saved; $("keyHintClient").hidden = saved;
+      renderForms();
+      renderStatus(s);
+    }).catch(function () { show("bad", "Could not reach the app", hint("Try again in a few seconds.")); });
+  }
+
+  function renderStatus(s) {
+    var name = sourceNames[s.mode] || s.mode;
+    if (s.status === "client") {
+      show("warn", "Key source: " + name, hint(s.canSave ? "No Maple key is stored here." : "No Maple key is stored here. Saving a key is unavailable: this device's credential key is missing."));
+      return;
+    }
+    if (s.status === "locked") { show("bad", "Saved credentials are locked", hint(s.lastError || "Choose a key source again.")); return; }
+    if (s.status === "unavailable") { show("bad", "Key source: " + name + " (unavailable, retrying)", hint(s.lastError || "")); return; }
+    show("ok", "Key source: " + name, hint("Checking models…"));
+    fetch("/api/models", { cache: "no-store" }).then(function (r) { return r.json().then(function (j) { return { r: r, j: j }; }); }).then(function (x) {
+      if (!x.r.ok) { show("bad", "Key source: " + name + " (Maple rejected the key)", hint((x.j.error || "") + " Check the key and your Maple API credits.")); return; }
+      var box = document.createElement("div"); box.className = "models";
+      x.j.models.forEach(function (id) { var c = document.createElement("code"); c.textContent = id; box.appendChild(c); });
+      var d = document.createElement("div"); d.appendChild(hint(x.j.models.length + " models available" + (s.lastError ? ". Last refresh failed: " + s.lastError : ""))); d.appendChild(box);
+      show("ok", "Key source: " + name, d);
+    }).catch(function () { show("bad", "Key source: " + name, hint("Could not list models.")); });
+  }
+
+  function post(path, body) {
+    return fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}), cache: "no-store" })
+      .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { r: r, j: j }; }); });
+  }
+
+  $("save").addEventListener("click", function () {
+    var m = selectedMode(), msg = $("saveMsg"), btn = $("save"), req;
+    msg.className = "msg"; msg.textContent = m === "client" ? "Switching…" : "Testing the key with Maple…";
+    btn.disabled = true;
+    if (m === "client") {
+      if (!confirm("Delete the saved credentials from this Umbrel? Agents using the app password will stop working until they send their own Maple key.")) { btn.disabled = false; msg.textContent = ""; return; }
+      req = post("/api/source/client");
+    } else if (m === "local") {
+      req = post("/api/source", { mode: "local", mapleKey: $("mapleKey").value });
+    } else {
+      var loc = selectedLoc();
+      req = post("/api/source", { mode: "infisical", infisical: {
+        location: loc, url: loc === "remote" ? $("ifUrl").value : "", caPem: loc === "remote" ? $("ifCa").value : "",
+        projectId: $("ifProject").value, environment: $("ifEnv").value, secretPath: $("ifPath").value || "/",
+        secretName: $("ifName").value, clientId: $("ifClientId").value, clientSecret: $("ifClientSecret").value } });
+    }
+    req.then(function (x) {
+      if (x.r.ok) {
+        msg.className = "msg ok";
+        msg.textContent = m === "client" ? "Switched. Saved credentials were deleted." : "Saved. Maple listed " + x.j.models + " models with this key.";
+        $("mapleKey").value = ""; $("ifClientSecret").value = ""; $("ifClientId").value = ""; $("ifCa").value = "";
+      } else {
+        msg.className = "msg bad";
+        msg.textContent = (x.j.error || ("HTTP " + x.r.status)) + " The previous configuration is still active.";
+      }
+    }).catch(function () {
+      msg.className = "msg bad"; msg.textContent = "The request failed. The previous configuration is still active.";
+    }).then(function () { btn.disabled = false; load(); });
+  });
+
+  load();
+})();
+</script>
+</body>
+</html>
