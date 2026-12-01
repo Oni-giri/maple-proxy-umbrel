@@ -1,245 +1,473 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="auto">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Maple Proxy</title>
+<script>
+  // Apply the saved theme before first paint (per-browser preference only).
+  try {
+    var t = localStorage.getItem("maple-proxy-theme");
+    if (t === "light" || t === "dark" || t === "auto") document.documentElement.setAttribute("data-theme", t);
+  } catch (e) {}
+</script>
+<link rel="stylesheet" href="/omakase.css">
 <style>
-  :root { color-scheme: light dark; --bg:#f6f5f2; --card:#fff; --fg:#1d1d1b; --mute:#6b6a66; --line:#e4e2dc; --ok:#1f8a4c; --warn:#b5651d; --bad:#c0392b; --accent:#2f5d50; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#141413; --card:#1e1e1c; --fg:#f0efe9; --mute:#9a9891; --line:#2f2e2b; --accent:#7fb8a4; } }
-  * { box-sizing: border-box; }
-  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
-  main { max-width:680px; margin:0 auto; padding:32px 16px 60px; }
-  h1 { font-size:22px; margin:0 0 4px; }
-  .sub { color:var(--mute); margin:0 0 24px; }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:18px 20px; margin-bottom:16px; }
-  .card h2 { font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--mute); margin:0 0 12px; }
-  .banner { border-radius:10px; padding:12px 14px; margin-bottom:16px; border:1px solid var(--warn); color:var(--fg); background:color-mix(in srgb, var(--warn) 12%, transparent); }
-  .status { display:flex; gap:10px; align-items:flex-start; }
-  .dot { width:10px; height:10px; border-radius:50%; margin-top:7px; flex:none; background:var(--mute); }
-  .ok .dot { background:var(--ok); } .warn .dot { background:var(--warn); } .bad .dot { background:var(--bad); }
-  .field { margin-bottom:12px; } .field:last-child { margin-bottom:0; }
-  label { display:block; font-size:13px; color:var(--mute); margin-bottom:4px; }
-  .row { display:flex; gap:8px; }
-  code, input, textarea { font:13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
-  input, textarea, select { width:100%; min-width:0; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--fg); }
-  .row input { flex:1; width:auto; }
-  textarea { min-height:90px; resize:vertical; }
-  button { padding:8px 12px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--fg); cursor:pointer; font:inherit; font-size:13px; white-space:nowrap; }
-  button:hover:not(:disabled) { border-color:var(--mute); }
-  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
-  button:disabled { opacity:.5; cursor:not-allowed; }
-  .choices { display:grid; gap:8px; margin-bottom:14px; }
-  .choice { display:flex; gap:10px; align-items:flex-start; border:1px solid var(--line); border-radius:10px; padding:10px 12px; cursor:pointer; color:var(--fg); font-size:14px; margin:0; }
-  .choice input { width:auto; margin-top:4px; }
-  .choice small { display:block; color:var(--mute); font-size:13px; }
-  .models { margin-top:10px; display:flex; flex-wrap:wrap; gap:6px; }
-  .models code { background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:2px 6px; }
-  .hint { color:var(--mute); font-size:13px; margin:6px 0 0; }
-  .msg { margin-top:10px; font-size:14px; }
-  .msg.bad { color:var(--bad); } .msg.ok { color:var(--ok); }
-  .actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:14px; }
-  [hidden] { display:none !important; }
+  /* Page layout and the settings radio cards, built from Omakase tokens only. */
+  body { min-height: 100vh; background-attachment: fixed; }
+  .mp-main { display: flex; flex-direction: column; gap: 22px; padding-top: 28px; padding-bottom: 56px; }
+  .mp-lede { margin: 6px 0 0; font-size: 15px; color: var(--ink-muted); max-width: 620px; }
+  .mp-statusbox { padding: 10px 14px; display: inline-flex; align-items: center; gap: 8px; }
+  .mp-cols { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 22px; align-items: start; }
+  .mp-side { display: flex; flex-direction: column; gap: 16px; }
+  .mp-stack { display: flex; flex-direction: column; gap: 18px; }
+  .mp-field { display: flex; flex-direction: column; gap: 6px; }
+  .mp-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+  .mp-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
+  .mp-choice { position: relative; display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); cursor: pointer; transition: box-shadow .15s, border-color .15s, background .15s; }
+  .mp-choice:hover { background: var(--accent-wash); }
+  .mp-choice:has(input:checked) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .mp-choice:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .mp-choice input { position: absolute; opacity: 0; pointer-events: none; }
+  .mp-choice-t { font-weight: 600; color: var(--ink); }
+  .mp-choice-d { font-size: 13.5px; color: var(--ink-muted); line-height: 1.45; }
+  .mp-choice .om-st { margin-top: 6px; font-size: 13px; }
+  .mp-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 16px 22px; border-top: 1px solid var(--line-soft); background: var(--surface-sunken); border-radius: 0 0 var(--radius-xl) var(--radius-xl); }
+  .mp-pending { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-muted); }
+  .mp-codegroup { display: flex; flex-direction: column; gap: 6px; }
+  .mp-models { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+  .mp-models li { padding: 7px 0; border-bottom: 1px solid var(--line-soft); font-size: 14px; color: var(--ink-2); }
+  .mp-models li:last-child { border-bottom: 0; }
+  .mp-alert-t { display: block; margin-bottom: 2px; color: var(--ink); }
+  .mp-alert-a { margin-top: 10px; }
+  .mp-alert-ic { color: var(--text-danger); margin-top: 2px; }
+  .mp-section { display: flex; flex-direction: column; gap: 10px; }
+  .mp-props .om-prop { border-bottom: 1px solid var(--line-soft); }
+  .mp-props .om-prop:last-child { border-bottom: 0; }
+  .mp-props .om-prop > span:last-child { text-align: right; overflow-wrap: anywhere; color: var(--ink-2); }
+  /* Omakase styles a disabled Accept button only; disabled primary and danger
+     buttons need the same quiet look so they don't read as clickable. */
+  .om-btn-p:disabled, .om-btn-d:disabled { background: var(--line); border-color: var(--line); color: var(--ink-subtle); cursor: not-allowed; }
+  [hidden] { display: none !important; }
+  @media (max-width: 920px) {
+    .mp-cols { grid-template-columns: minmax(0, 1fr); }
+    .mp-fields { grid-template-columns: minmax(0, 1fr); }
+  }
+  @media (max-width: 640px) {
+    .om-container { padding: 0 16px; }
+    .om-topbar { padding: 0 16px; gap: 12px; }
+    .om-brand-sub { display: none; }
+    .mp-main { padding-top: 20px; }
+  }
 </style>
 </head>
-<body>
-<main>
-  <h1>Maple Proxy</h1>
-  <p class="sub">An OpenAI-compatible endpoint for Maple's private, end-to-end encrypted models.</p>
+<body class="om-app om-comfy om-canvas">
+<header class="om-topbar">
+  <div class="om-brand" style="padding:0">
+    <span class="om-tile" style="--t:var(--project-sky);position:relative;overflow:hidden" aria-hidden="true">mp</span>
+    <div style="display:flex;flex-direction:column;line-height:1.25">
+      <span class="om-brand-name">Maple Proxy</span>
+      <span class="om-brand-sub">on this Umbrel</span>
+    </div>
+  </div>
+  <div style="flex:1"></div>
+  <div class="om-seg-wrap" role="radiogroup" aria-label="Theme" id="theme">
+    <button type="button" class="om-seg" role="radio" data-theme-opt="light">Light</button>
+    <button type="button" class="om-seg" role="radio" data-theme-opt="dark">Dark</button>
+    <button type="button" class="om-seg" role="radio" data-theme-opt="auto">Auto</button>
+  </div>
+</header>
 
-  <div id="httpWarn" class="banner" hidden>
-    <strong>You opened this page over plain http://.</strong>
-    Prompts, answers and API keys sent to <code>http://</code> cross your network unencrypted; Maple's own encryption only starts at the proxy on your Umbrel. Open this page and point clients at the <code>https://</code> address instead. Changing the key source is only allowed over https.
+<main class="om-container mp-main">
+  <div class="om-page-h">
+    <div>
+      <h1 class="om-page-t">Endpoint and Maple key</h1>
+      <p class="mp-lede">Point OpenAI-compatible agents and apps at this Umbrel, and choose where the Maple API key comes from.</p>
+    </div>
+    <div style="flex:1"></div>
+    <div class="om-card mp-statusbox" aria-live="polite"><span id="statusLine" class="om-st om-st-spec">Checking</span></div>
   </div>
 
-  <section class="card">
-    <h2>Status</h2>
-    <div id="status" class="status"><span class="dot"></span><div><strong>Checking…</strong></div></div>
-  </section>
-
-  <section class="card">
-    <h2>Connect an OpenAI client</h2>
-    <div class="field">
-      <label for="base">Base URL</label>
-      <div class="row"><input id="base" readonly><button data-copy="base">Copy</button></div>
+  <div id="httpWarn" class="om-alert" role="alert" hidden>
+    <svg class="om-ic mp-alert-ic" aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 015 0v2"/></svg>
+    <div>
+      <strong class="mp-alert-t">This page is open over plain http.</strong>
+      Prompts, answers and API keys sent to http:// cross your network unencrypted. Maple's own encryption only starts at the proxy on this Umbrel, so use the https:// address for clients and for changing the key source.
+      <div class="mp-alert-a"><a id="httpsLink" class="om-btn om-btn-g om-btn-sm" href="#">Open this page over https</a></div>
     </div>
-    <div class="field">
-      <label for="internal">From another app on this Umbrel</label>
-      <div class="row"><input id="internal" readonly value="http://yakitori-maple-proxy_web_1:8080/v1"><button data-copy="internal">Copy</button></div>
-    </div>
-    <p class="hint" id="keyHintSaved" hidden>API key: the <strong>app password</strong> umbrelOS shows for Maple Proxy. It only works for the model API, never for this page. Your Maple key stays on the Umbrel.</p>
-    <p class="hint" id="keyHintClient">API key: each client sends <strong>its own Maple API key</strong>. Nothing is stored on the Umbrel.</p>
-  </section>
+  </div>
 
-  <section class="card">
-    <h2>Maple key source</h2>
-    <div class="choices" role="radiogroup">
-      <label class="choice"><input type="radio" name="mode" value="client"><span>Clients provide their own key<small>No setup and no stored credential. Each client sends its own Maple API key.</small></span></label>
-      <label class="choice"><input type="radio" name="mode" value="local"><span>Save on this Umbrel<small>The key is encrypted with a key derived from this device's seed. Clients use the app password instead.</small></span></label>
-      <label class="choice"><input type="radio" name="mode" value="infisical"><span>Use Infisical<small>The key is read from Infisical with a read-only machine identity and kept in memory only.</small></span></label>
-    </div>
-
-    <div id="form-client" class="mode-form" hidden>
-      <p class="hint">Switching to this mode deletes any saved Maple key or Infisical identity from this Umbrel.</p>
-    </div>
-
-    <div id="form-local" class="mode-form" hidden>
-      <div class="field">
-        <label for="mapleKey">Maple API key</label>
-        <input id="mapleKey" type="password" autocomplete="off" spellcheck="false" placeholder="Paste a key from your Maple account">
-        <p class="hint">Stored encrypted under this app's data folder. A full copy of the Umbrel's disk (seed and data together) can still recover it; restoring only the app data onto another device cannot, and you will need to enter it again.</p>
+  <div class="mp-cols">
+    <section class="om-card" aria-labelledby="srcTitle">
+      <div class="om-card-h">
+        <h2 class="om-card-t" id="srcTitle">Maple key source</h2>
+        <span class="om-hint">A new key is tested with Maple before anything changes.</span>
       </div>
-    </div>
+      <div class="om-card-b mp-stack">
+        <div class="mp-choices" role="radiogroup" aria-label="Maple key source">
+          <label class="mp-choice"><input type="radio" name="mode" value="client">
+            <span class="mp-choice-t">Clients bring their own key</span>
+            <span class="mp-choice-d">Nothing is stored. Each client sends its own Maple API key.</span>
+            <span class="om-st om-st-ok" data-inuse="client" hidden>In use</span></label>
+          <label class="mp-choice"><input type="radio" name="mode" value="local">
+            <span class="mp-choice-t">Save on this Umbrel</span>
+            <span class="mp-choice-d">Encrypted with a key from this device's seed. Agents use the app password.</span>
+            <span class="om-st om-st-ok" data-inuse="local" hidden>In use</span></label>
+          <label class="mp-choice"><input type="radio" name="mode" value="infisical">
+            <span class="mp-choice-t">Read from Infisical</span>
+            <span class="mp-choice-d">A read-only machine identity fetches it. The key is kept in memory only.</span>
+            <span class="om-st om-st-ok" data-inuse="infisical" hidden>In use</span></label>
+        </div>
 
-    <div id="form-infisical" class="mode-form" hidden>
-      <div class="field">
-        <label>Where Infisical runs</label>
-        <div class="choices">
-          <label class="choice"><input type="radio" name="loc" value="umbrel"><span>On this Umbrel<small>Uses <code id="onUmbrelUrl">http://yakitori-infisical_backend_1:8080</code> directly over Umbrel's shared Docker network, without TLS. Choose this only if you trust this Umbrel and the apps on it.</small></span></label>
-          <label class="choice"><input type="radio" name="loc" value="remote"><span>On another device<small>HTTPS only, including another Umbrel on your network. The hostname is always verified.</small></span></label>
+        <div id="form-client" class="mp-section" hidden>
+          <p class="om-hint" id="clientNote" style="margin:0">Clients already send their own Maple key. Nothing is stored on this Umbrel.</p>
+        </div>
+
+        <div id="form-local" class="mp-section" hidden>
+          <div class="mp-field">
+            <label class="om-label" for="mapleKey">Maple API key</label>
+            <input id="mapleKey" class="om-fld om-mono" type="password" autocomplete="off" spellcheck="false" placeholder="Paste a key from your Maple account">
+            <span class="om-hint">Stored encrypted in this app's data folder. A full copy of the Umbrel's disk can still recover it. Restoring only the app data onto another device cannot, so you would enter it again.</span>
+          </div>
+        </div>
+
+        <div id="form-infisical" class="mp-stack" hidden>
+          <div class="mp-section">
+            <span class="om-label">Where Infisical runs</span>
+            <div class="mp-choices" role="radiogroup" aria-label="Where Infisical runs">
+              <label class="mp-choice"><input type="radio" name="loc" value="umbrel">
+                <span class="mp-choice-t">On this Umbrel</span>
+                <span class="mp-choice-d">Connects to <span class="om-mono" id="onUmbrelUrl">http://yakitori-infisical_backend_1:8080</span> over Umbrel's shared app network, without TLS. Choose this only if you trust the apps on this Umbrel.</span></label>
+              <label class="mp-choice"><input type="radio" name="loc" value="remote">
+                <span class="mp-choice-t">On another device</span>
+                <span class="mp-choice-d">HTTPS only, including another Umbrel on your network. The hostname is always verified.</span></label>
+            </div>
+          </div>
+          <div id="remoteFields" class="mp-stack" hidden>
+            <div class="mp-field"><label class="om-label" for="ifUrl">Infisical URL</label><input id="ifUrl" class="om-fld om-mono" spellcheck="false" placeholder="https://infisical.example.com"></div>
+            <div class="mp-field"><label class="om-label" for="ifCa">CA certificate (optional)</label><textarea id="ifCa" class="om-fld om-mono" rows="4" spellcheck="false" placeholder="-----BEGIN CERTIFICATE-----"></textarea><span class="om-hint" id="ifCaHint">Only for a private CA, in PEM format. Public certificates need nothing here.</span></div>
+          </div>
+          <div class="mp-fields">
+            <div class="mp-field"><label class="om-label" for="ifProject">Project ID</label><input id="ifProject" class="om-fld om-mono" spellcheck="false"></div>
+            <div class="mp-field"><label class="om-label" for="ifEnv">Environment slug</label><input id="ifEnv" class="om-fld om-mono" spellcheck="false" placeholder="prod"></div>
+            <div class="mp-field"><label class="om-label" for="ifPath">Secret path</label><input id="ifPath" class="om-fld om-mono" spellcheck="false" placeholder="/"></div>
+            <div class="mp-field"><label class="om-label" for="ifName">Secret name</label><input id="ifName" class="om-fld om-mono" spellcheck="false" placeholder="MAPLE_API_KEY"></div>
+            <div class="mp-field"><label class="om-label" for="ifClientId">Machine identity client ID</label><input id="ifClientId" class="om-fld om-mono" autocomplete="off" spellcheck="false"></div>
+            <div class="mp-field"><label class="om-label" for="ifClientSecret">Machine identity client secret</label><input id="ifClientSecret" class="om-fld om-mono" type="password" autocomplete="off" spellcheck="false"></div>
+          </div>
+          <span class="om-hint">Give the identity read access to this one secret only. Its client secret is stored encrypted, like a saved key. Enter the client ID and secret again whenever you replace the settings.</span>
+        </div>
+
+        <div id="resultAlert" class="om-alert" role="alert" hidden>
+          <svg class="om-ic mp-alert-ic" aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><path d="M8 5v3.5M8 11h.01"/></svg>
+          <div><strong class="mp-alert-t" id="resultTitle"></strong><span id="resultText"></span></div>
         </div>
       </div>
-      <div id="remoteFields" hidden>
-        <div class="field"><label for="ifUrl">Infisical URL</label><input id="ifUrl" placeholder="https://infisical.example.com" spellcheck="false"></div>
-        <div class="field"><label for="ifCa">CA certificate (optional, PEM)</label><textarea id="ifCa" spellcheck="false" placeholder="-----BEGIN CERTIFICATE-----"></textarea><p class="hint">Only for a private CA. Public certificates need nothing here.</p></div>
+      <div class="mp-foot">
+        <span id="pending" class="mp-pending" hidden><span class="om-spin" aria-hidden="true"></span><span id="pendingText">Testing the key with Maple</span></span>
+        <span id="footNote" class="om-hint"></span>
+        <div style="flex:1"></div>
+        <button type="button" id="hold" class="om-btn om-btn-d om-hold" hidden><span class="om-hold-fill"></span><span>Hold to delete the saved key</span></button>
+        <button type="button" id="save" class="om-btn om-btn-p">Test and save key</button>
       </div>
-      <div class="field"><label for="ifProject">Project ID</label><input id="ifProject" spellcheck="false"></div>
-      <div class="field"><label for="ifEnv">Environment slug</label><input id="ifEnv" placeholder="prod" spellcheck="false"></div>
-      <div class="field"><label for="ifPath">Secret path</label><input id="ifPath" placeholder="/" spellcheck="false"></div>
-      <div class="field"><label for="ifName">Secret name</label><input id="ifName" placeholder="MAPLE_API_KEY" spellcheck="false"></div>
-      <div class="field"><label for="ifClientId">Machine identity client ID</label><input id="ifClientId" autocomplete="off" spellcheck="false"></div>
-      <div class="field"><label for="ifClientSecret">Machine identity client secret</label><input id="ifClientSecret" type="password" autocomplete="off" spellcheck="false"><p class="hint">Give the identity read access to this one secret only. Its client secret is stored encrypted like a saved key.</p></div>
-    </div>
+    </section>
 
-    <div class="actions">
-      <button id="save" class="primary">Test and save</button>
-    </div>
-    <div id="saveMsg" class="msg" role="status"></div>
-  </section>
+    <aside class="mp-side">
+      <section class="om-card" aria-labelledby="connTitle">
+        <div class="om-card-h"><h2 class="om-card-t" id="connTitle">Connect a client</h2></div>
+        <div class="om-card-b mp-stack">
+          <div class="mp-codegroup">
+            <span class="om-label">Base URL</span>
+            <div class="om-code"><span class="om-code-t" id="base"></span><button type="button" class="om-code-b" data-copy="base">Copy</button></div>
+          </div>
+          <div class="mp-codegroup">
+            <span class="om-label">From another app on this Umbrel</span>
+            <div class="om-code"><span class="om-code-t" id="internal">http://yakitori-maple-proxy_web_1:8080/v1</span><button type="button" class="om-code-b" data-copy="internal">Copy</button></div>
+          </div>
+          <div class="mp-codegroup">
+            <span class="om-label">API key</span>
+            <span class="om-hint" id="keyHint">Each client uses its own Maple API key.</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="om-card" aria-labelledby="modelsTitle">
+        <div class="om-card-h"><h2 class="om-card-t" id="modelsTitle">Models</h2><span class="om-hint" id="modelsCount" style="margin-left:auto"></span></div>
+        <div class="om-card-b">
+          <ul class="mp-models om-mono" id="models" hidden></ul>
+          <p class="om-hint" id="modelsEmpty" style="margin:0">No key is saved here, so the list comes from each client's own key.</p>
+        </div>
+      </section>
+
+      <section class="om-card" aria-labelledby="detailsTitle">
+        <div class="om-card-h"><h2 class="om-card-t" id="detailsTitle">Details</h2></div>
+        <div class="om-card-b mp-props" id="details"></div>
+      </section>
+    </aside>
+  </div>
 </main>
+
+<div class="om-toast-wrap" id="toastWrap" hidden><div class="om-toast" role="status"><span class="om-st om-st-ok" aria-hidden="true"></span><span id="toastText"></span><button type="button" class="om-toast-act" id="toastClose">Dismiss</button></div></div>
+
 <script>
 (function () {
   var $ = function (id) { return document.getElementById(id); };
   var secure = location.protocol === "https:";
   var state = null;
+  var modelCount = null;
 
-  $("httpWarn").hidden = secure;
-  $("base").value = "https://" + location.host + "/v1";
+  // ---- Theme: light, dark or auto (follows the OS), remembered per browser.
+  var root = document.documentElement;
+  function paintTheme() {
+    var cur = root.getAttribute("data-theme") || "auto";
+    document.querySelectorAll("[data-theme-opt]").forEach(function (b) {
+      var on = b.getAttribute("data-theme-opt") === cur;
+      b.classList.toggle("om-seg-on", on);
+      b.setAttribute("aria-checked", on ? "true" : "false");
+      b.tabIndex = on ? 0 : -1;
+    });
+  }
+  document.querySelectorAll("[data-theme-opt]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      var t = b.getAttribute("data-theme-opt");
+      root.setAttribute("data-theme", t);
+      try { localStorage.setItem("maple-proxy-theme", t); } catch (e) {}
+      paintTheme();
+    });
+  });
+  $("theme").addEventListener("keydown", function (e) {
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+    var opts = Array.prototype.slice.call(document.querySelectorAll("[data-theme-opt]"));
+    var i = opts.indexOf(document.activeElement); if (i < 0) return;
+    var n = opts[(i + (e.key === "ArrowRight" ? 1 : opts.length - 1)) % opts.length];
+    n.click(); n.focus(); e.preventDefault();
+  });
+  paintTheme();
 
-  // Copy with a fallback: the Clipboard API is missing on http:// pages and
-  // can be refused; then select the text and ask for a manual copy.
+  // ---- Addresses.
+  $("base").textContent = "https://" + location.host + "/v1";
+  if (!secure) {
+    $("httpWarn").hidden = false;
+    $("httpsLink").href = "https://" + location.host + location.pathname;
+  }
+
+  // ---- Copy, with a fallback when the Clipboard API is missing (http pages) or refused.
   document.querySelectorAll("[data-copy]").forEach(function (b) {
     b.addEventListener("click", function () {
-      var input = $(b.getAttribute("data-copy"));
+      var el = $(b.getAttribute("data-copy"));
       var done = function (t) { b.textContent = t; setTimeout(function () { b.textContent = "Copy"; }, 1600); };
-      var manual = function () { input.focus(); input.select(); done("Press Ctrl+C"); };
+      var manual = function () {
+        var r = document.createRange(); r.selectNodeContents(el);
+        var s = window.getSelection(); s.removeAllRanges(); s.addRange(r);
+        done("Press Ctrl+C");
+      };
       if (navigator.clipboard && window.isSecureContext) {
-        navigator.clipboard.writeText(input.value).then(function () { done("Copied"); }, manual);
+        navigator.clipboard.writeText(el.textContent).then(function () { done("Copied"); }, manual);
       } else { manual(); }
     });
   });
 
-  function show(cls, title, detail) {
-    var s = $("status");
-    s.className = "status " + cls;
-    s.innerHTML = '<span class="dot"></span><div><strong></strong><div class="detail"></div></div>';
-    s.querySelector("strong").textContent = title;
-    if (detail) s.querySelector(".detail").appendChild(detail);
+  // ---- Status line in the page header.
+  function setStatus(kind, text) {
+    var s = $("statusLine");
+    s.className = "om-st om-st-" + kind;
+    s.textContent = text;
   }
-  function hint(text) { var p = document.createElement("p"); p.className = "hint"; p.textContent = text; return p; }
 
-  function selectedMode() { var r = document.querySelector('input[name="mode"]:checked'); return r ? r.value : "client"; }
-  function selectedLoc() { var r = document.querySelector('input[name="loc"]:checked'); return r ? r.value : "umbrel"; }
+  function mode() { var r = document.querySelector('input[name="mode"]:checked'); return r ? r.value : "client"; }
+  function loc() { var r = document.querySelector('input[name="loc"]:checked'); return r ? r.value : "umbrel"; }
 
-  function renderForms() {
-    var m = selectedMode();
+  // ---- Form for the selected source, and the one action that fits it.
+  function render() {
+    var m = mode(), active = state ? state.mode : "client";
     ["client", "local", "infisical"].forEach(function (k) { $("form-" + k).hidden = k !== m; });
-    $("remoteFields").hidden = selectedLoc() !== "remote";
-    var active = state && state.mode;
-    $("save").textContent = m === "client" ? "Switch to client keys" : (m === active ? "Test and replace" : "Test and save");
-    $("save").disabled = !secure || (m !== "client" && state && !state.canSave) || (m === "client" && active === "client" && state.status === "client");
+    $("remoteFields").hidden = loc() !== "remote";
+    document.querySelectorAll("[data-inuse]").forEach(function (el) { el.hidden = el.getAttribute("data-inuse") !== active; });
+
+    var save = $("save"), hold = $("hold"), note = $("footNote");
+    note.textContent = "";
+    if (m === "client") {
+      save.hidden = true;
+      hold.hidden = active === "client";
+      $("clientNote").textContent = active === "client"
+        ? "Clients already send their own Maple key. Nothing is stored on this Umbrel."
+        : "Switching deletes the saved key or Infisical identity from this Umbrel. Agents using the app password then get an error until they send their own Maple key.";
+      if (active === "client") note.textContent = "This is the current source.";
+    } else {
+      hold.hidden = true;
+      save.hidden = false;
+      save.textContent = m === "local"
+        ? (active === "local" ? "Test and replace key" : "Test and save key")
+        : (active === "infisical" ? "Test and replace settings" : "Test and use Infisical");
+    }
+    var blocked = !secure ? "Open this page over https to change the key source."
+      : (state && !state.canSave && m !== "client") ? "Saving is unavailable: this device's credential key is missing." : "";
+    if (blocked) { note.textContent = blocked; }
+    save.disabled = !!blocked;
+    hold.disabled = !secure;
   }
-  document.querySelectorAll('input[name="mode"], input[name="loc"]').forEach(function (r) { r.addEventListener("change", renderForms); });
+  document.querySelectorAll('input[name="mode"], input[name="loc"]').forEach(function (r) {
+    r.addEventListener("change", function () { hideAlert(); render(); });
+  });
 
-  var sourceNames = { client: "Clients provide their own key", local: "Saved on this Umbrel", infisical: "Infisical" };
+  var names = { client: "Clients bring their own key", local: "Saved on this Umbrel", infisical: "Read from Infisical" };
+  function when(ts) {
+    var d = (Date.now() - new Date(ts).getTime()) / 1000;
+    if (!(d >= 0)) return "";
+    if (d < 60) return "just now";
+    if (d < 3600) return Math.round(d / 60) + " min ago";
+    if (d < 86400) return Math.round(d / 3600) + " h ago";
+    return new Date(ts).toLocaleString();
+  }
+  function prop(k, v, mono) {
+    var row = document.createElement("div"); row.className = "om-prop";
+    var a = document.createElement("span"); a.className = "om-prop-k"; a.textContent = k;
+    var b = document.createElement("span"); b.textContent = v; if (mono) b.className = "om-mono";
+    row.appendChild(a); row.appendChild(b); return row;
+  }
+  function renderDetails(s) {
+    var d = $("details"); d.textContent = "";
+    var statusText = { client: "Nothing stored", ready: "Key in memory", unavailable: "Unavailable, retrying", locked: "Cannot be decrypted here" };
+    d.appendChild(prop("Source", names[s.mode] || s.mode));
+    d.appendChild(prop("State", statusText[s.status] || s.status));
+    if (s.checkedAt) d.appendChild(prop("Last checked", when(s.checkedAt)));
+    if (s.infisical) {
+      d.appendChild(prop("Infisical", s.infisical.location === "remote" ? (s.infisical.url || "Another device") : "On this Umbrel", s.infisical.location === "remote"));
+      d.appendChild(prop("Project", s.infisical.projectId, true));
+      d.appendChild(prop("Environment", s.infisical.environment, true));
+      d.appendChild(prop("Secret", (s.infisical.secretPath || "/").replace(/\/$/, "") + "/" + s.infisical.secretName, true));
+      if (s.infisical.customCa) d.appendChild(prop("CA certificate", "Custom"));
+    }
+    if (s.lastError) d.appendChild(prop("Last error", s.lastError));
+  }
 
-  function load() {
-    fetch("/api/state", { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (s) {
+  function renderModels(list, err) {
+    var ul = $("models"), empty = $("modelsEmpty");
+    ul.textContent = "";
+    if (list && list.length) {
+      list.forEach(function (id) { var li = document.createElement("li"); li.textContent = id; ul.appendChild(li); });
+      ul.hidden = false; empty.hidden = true;
+      $("modelsCount").textContent = list.length + " available";
+    } else {
+      ul.hidden = true; empty.hidden = false;
+      $("modelsCount").textContent = "";
+      empty.textContent = err || "No key is saved here, so the list comes from each client's own key.";
+    }
+  }
+
+  function load(keepForm) {
+    return fetch("/api/state", { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (s) {
       state = s;
       $("onUmbrelUrl").textContent = s.infisicalOnUmbrelUrl;
-      document.querySelector('input[name="mode"][value="' + (s.mode || "client") + '"]').checked = true;
-      if (s.infisical) {
-        document.querySelector('input[name="loc"][value="' + s.infisical.location + '"]').checked = true;
-        $("ifUrl").value = s.infisical.url || "";
-        $("ifProject").value = s.infisical.projectId || "";
-        $("ifEnv").value = s.infisical.environment || "";
-        $("ifPath").value = s.infisical.secretPath || "";
-        $("ifName").value = s.infisical.secretName || "";
-        $("ifCa").placeholder = s.infisical.customCa ? "A CA certificate is saved. Paste it again when replacing." : "-----BEGIN CERTIFICATE-----";
-      } else if (!document.querySelector('input[name="loc"]:checked')) {
-        document.querySelector('input[name="loc"][value="umbrel"]').checked = true;
+      if (!keepForm) {
+        document.querySelector('input[name="mode"][value="' + (s.mode || "client") + '"]').checked = true;
+        if (s.infisical) {
+          document.querySelector('input[name="loc"][value="' + s.infisical.location + '"]').checked = true;
+          $("ifUrl").value = s.infisical.url || "";
+          $("ifProject").value = s.infisical.projectId || "";
+          $("ifEnv").value = s.infisical.environment || "";
+          $("ifPath").value = s.infisical.secretPath || "";
+          $("ifName").value = s.infisical.secretName || "";
+          $("ifCaHint").textContent = s.infisical.customCa
+            ? "A CA certificate is saved. Paste it again when you replace the settings, or leave this empty for public certificates."
+            : "Only for a private CA, in PEM format. Public certificates need nothing here.";
+        } else if (!document.querySelector('input[name="loc"]:checked')) {
+          document.querySelector('input[name="loc"][value="umbrel"]').checked = true;
+        }
       }
-      var saved = s.mode !== "client";
-      $("keyHintSaved").hidden = !saved; $("keyHintClient").hidden = saved;
-      renderForms();
-      renderStatus(s);
-    }).catch(function () { show("bad", "Could not reach the app", hint("Try again in a few seconds.")); });
+      $("keyHint").textContent = s.mode === "client"
+        ? "Each client uses its own Maple API key."
+        : "Use the app password umbrelOS shows for Maple Proxy. It only works on the model API, never on this page, and your Maple key stays on this Umbrel.";
+      render();
+      renderDetails(s);
+      if (s.status === "client") { setStatus("open", "Clients bring their own key"); renderModels(null); return; }
+      if (s.status === "locked") { setStatus("ret", "Saved key cannot be decrypted"); renderModels(null, "Choose a key source again to list models."); return; }
+      if (s.status === "unavailable") { setStatus("prog", "Waiting for Infisical"); renderModels(null, "Models appear once Infisical answers."); return; }
+      setStatus("prog", "Checking with Maple");
+      return fetch("/api/models", { cache: "no-store" }).then(function (r) { return r.json().then(function (j) { return { r: r, j: j }; }); }).then(function (x) {
+        if (!x.r.ok) { setStatus("ret", "Maple rejected the key"); renderModels(null, (x.j.error || "Maple did not list models.") + " Check the key and your Maple API credits."); return; }
+        setStatus("ok", "Connected, " + x.j.models.length + " models");
+        renderModels(x.j.models);
+      });
+    }).catch(function () { setStatus("ret", "Cannot reach the app"); });
   }
 
-  function renderStatus(s) {
-    var name = sourceNames[s.mode] || s.mode;
-    if (s.status === "client") {
-      show("warn", "Key source: " + name, hint(s.canSave ? "No Maple key is stored here." : "No Maple key is stored here. Saving a key is unavailable: this device's credential key is missing."));
-      return;
-    }
-    if (s.status === "locked") { show("bad", "Saved credentials are locked", hint(s.lastError || "Choose a key source again.")); return; }
-    if (s.status === "unavailable") { show("bad", "Key source: " + name + " (unavailable, retrying)", hint(s.lastError || "")); return; }
-    show("ok", "Key source: " + name, hint("Checking models…"));
-    fetch("/api/models", { cache: "no-store" }).then(function (r) { return r.json().then(function (j) { return { r: r, j: j }; }); }).then(function (x) {
-      if (!x.r.ok) { show("bad", "Key source: " + name + " (Maple rejected the key)", hint((x.j.error || "") + " Check the key and your Maple API credits.")); return; }
-      var box = document.createElement("div"); box.className = "models";
-      x.j.models.forEach(function (id) { var c = document.createElement("code"); c.textContent = id; box.appendChild(c); });
-      var d = document.createElement("div"); d.appendChild(hint(x.j.models.length + " models available" + (s.lastError ? ". Last refresh failed: " + s.lastError : ""))); d.appendChild(box);
-      show("ok", "Key source: " + name, d);
-    }).catch(function () { show("bad", "Key source: " + name, hint("Could not list models.")); });
+  // ---- Feedback: pending line, inline error, toast on success.
+  function hideAlert() { $("resultAlert").hidden = true; }
+  function showAlert(title, text) { $("resultTitle").textContent = title; $("resultText").textContent = text; $("resultAlert").hidden = false; }
+  function pending(on, text) { $("pending").hidden = !on; if (text) $("pendingText").textContent = text; $("save").disabled = on || $("save").disabled; }
+  var toastTimer = null;
+  function toast(text) {
+    $("toastText").textContent = text; $("toastWrap").hidden = false;
+    clearTimeout(toastTimer); toastTimer = setTimeout(function () { $("toastWrap").hidden = true; }, 6000);
   }
+  $("toastClose").addEventListener("click", function () { $("toastWrap").hidden = true; });
 
   function post(path, body) {
     return fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}), cache: "no-store" })
       .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { r: r, j: j }; }); });
   }
+  function clearSecrets() { ["mapleKey", "ifClientId", "ifClientSecret", "ifCa"].forEach(function (id) { $(id).value = ""; }); }
 
   $("save").addEventListener("click", function () {
-    var m = selectedMode(), msg = $("saveMsg"), btn = $("save"), req;
-    msg.className = "msg"; msg.textContent = m === "client" ? "Switching…" : "Testing the key with Maple…";
-    btn.disabled = true;
-    if (m === "client") {
-      if (!confirm("Delete the saved credentials from this Umbrel? Agents using the app password will stop working until they send their own Maple key.")) { btn.disabled = false; msg.textContent = ""; return; }
-      req = post("/api/source/client");
-    } else if (m === "local") {
-      req = post("/api/source", { mode: "local", mapleKey: $("mapleKey").value });
-    } else {
-      var loc = selectedLoc();
-      req = post("/api/source", { mode: "infisical", infisical: {
-        location: loc, url: loc === "remote" ? $("ifUrl").value : "", caPem: loc === "remote" ? $("ifCa").value : "",
+    var m = mode(), body;
+    hideAlert();
+    if (m === "local") body = { mode: "local", mapleKey: $("mapleKey").value };
+    else {
+      var l = loc();
+      body = { mode: "infisical", infisical: {
+        location: l, url: l === "remote" ? $("ifUrl").value : "", caPem: l === "remote" ? $("ifCa").value : "",
         projectId: $("ifProject").value, environment: $("ifEnv").value, secretPath: $("ifPath").value || "/",
-        secretName: $("ifName").value, clientId: $("ifClientId").value, clientSecret: $("ifClientSecret").value } });
+        secretName: $("ifName").value, clientId: $("ifClientId").value, clientSecret: $("ifClientSecret").value } };
     }
-    req.then(function (x) {
+    pending(true, m === "local" ? "Testing the key with Maple" : "Reading the key from Infisical and testing it with Maple");
+    post("/api/source", body).then(function (x) {
+      pending(false);
       if (x.r.ok) {
-        msg.className = "msg ok";
-        msg.textContent = m === "client" ? "Switched. Saved credentials were deleted." : "Saved. Maple listed " + x.j.models + " models with this key.";
-        $("mapleKey").value = ""; $("ifClientSecret").value = ""; $("ifClientId").value = ""; $("ifCa").value = "";
-      } else {
-        msg.className = "msg bad";
-        msg.textContent = (x.j.error || ("HTTP " + x.r.status)) + " The previous configuration is still active.";
+        clearSecrets();
+        toast("Saved. Maple listed " + x.j.models + " models with this key.");
+        return load(false);
       }
+      showAlert(m === "local" ? "This key was not saved." : "Infisical was not switched on.",
+        " " + (x.j.error || ("HTTP " + x.r.status)) + ". The previous source is still in use.");
+      render();
     }).catch(function () {
-      msg.className = "msg bad"; msg.textContent = "The request failed. The previous configuration is still active.";
-    }).then(function () { btn.disabled = false; load(); });
+      pending(false);
+      showAlert("The request did not reach the app.", " Nothing changed. Try again in a few seconds.");
+      render();
+    });
   });
 
-  load();
+  // ---- Hold to delete (no confirm dialog): about 1.2 s, keyboard too.
+  (function () {
+    var btn = $("hold"), fill = btn.querySelector(".om-hold-fill"), timer = null;
+    function stop() { if (timer) clearInterval(timer); timer = null; fill.style.width = "0%"; }
+    function start() {
+      if (timer || btn.disabled) return;
+      var t0 = Date.now();
+      timer = setInterval(function () {
+        var p = Math.min(100, (Date.now() - t0) / 1200 * 100);
+        fill.style.width = p + "%";
+        if (p >= 100) { stop(); confirmDelete(); }
+      }, 30);
+    }
+    btn.addEventListener("pointerdown", start);
+    btn.addEventListener("pointerup", stop);
+    btn.addEventListener("pointerleave", stop);
+    btn.addEventListener("keydown", function (e) { if ((e.key === " " || e.key === "Enter") && !e.repeat) { e.preventDefault(); start(); } });
+    btn.addEventListener("keyup", function (e) { if (e.key === " " || e.key === "Enter") stop(); });
+  })();
+  function confirmDelete() {
+    hideAlert();
+    pending(true, "Deleting the saved key");
+    post("/api/source/client").then(function (x) {
+      pending(false);
+      if (x.r.ok) { clearSecrets(); toast("Saved key deleted. Clients now send their own Maple key."); return load(false); }
+      showAlert("The saved key was not deleted.", " " + (x.j.error || ("HTTP " + x.r.status)) + ".");
+    }).catch(function () { pending(false); showAlert("The request did not reach the app.", " Nothing changed."); });
+  }
+
+  load(false);
 })();
 </script>
 </body>

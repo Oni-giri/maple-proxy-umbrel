@@ -413,3 +413,33 @@ func TestStreamingIsNotBuffered(t *testing.T) {
 		t.Fatalf("first chunk after %v: response was buffered", d)
 	}
 }
+
+func TestOmakaseStylesheet(t *testing.T) {
+	e := newEnv(t, testCredKey, "")
+	if w := e.do("GET", "/omakase.css", "10.21.0.57", nil, ""); w.Code != 404 {
+		t.Fatalf("neighbour GET /omakase.css = %d, want 404", w.Code)
+	}
+	w := e.do("GET", "/omakase.css", ownerIP, nil, "")
+	css := w.Body.String()
+	if w.Code != 200 || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/css") {
+		t.Fatalf("owner GET /omakase.css = %d %s", w.Code, w.Header().Get("Content-Type"))
+	}
+	if strings.Contains(css, "fonts.googleapis.com") {
+		t.Fatal("stylesheet still imports Google Fonts")
+	}
+	for _, want := range []string{".om-app", ".om-canvas", `[data-theme="dark"]`, `[data-theme="auto"]`} {
+		if !strings.Contains(css, want) {
+			t.Fatalf("stylesheet lacks %s", want)
+		}
+	}
+	page := e.do("GET", "/", ownerIP, nil, "")
+	if csp := page.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "style-src 'self'") || strings.Contains(csp, "googleapis") {
+		t.Fatalf("CSP = %q", csp)
+	}
+	body := page.Body.String()
+	for _, want := range []string{`href="/omakase.css"`, `data-theme-opt="light"`, `data-theme-opt="dark"`, `data-theme-opt="auto"`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("page lacks %s", want)
+		}
+	}
+}

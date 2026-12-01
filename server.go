@@ -14,8 +14,27 @@ import (
 	"time"
 )
 
-//go:embed ui/index.html
+//go:embed ui/index.html ui/omakase/css/omakase.css
 var uiFS embed.FS
+
+// omakaseCSS is the vendored Omakase stylesheet (ui/omakase, see VERSION)
+// without its Google Fonts import: the owner's browser should not contact
+// Google from a privacy tool's page. The fonts fall back to a local Inter or
+// the system font.
+var omakaseCSS = func() []byte {
+	b, err := uiFS.ReadFile("ui/omakase/css/omakase.css")
+	if err != nil {
+		panic(err)
+	}
+	var out []string
+	for _, line := range strings.Split(string(b), "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "@import") && strings.Contains(line, "fonts.googleapis.com") {
+			continue
+		}
+		out = append(out, line)
+	}
+	return []byte(strings.Join(out, "\n"))
+}()
 
 // The OpenAI-compatible routes Maple Proxy serves at 0.5.1. Everything else
 // under /v1 is a 404 here, matching the gateway whitelist exactly.
@@ -63,6 +82,7 @@ func (s *Server) Handler() http.Handler {
 	})
 	mux.HandleFunc("/v1/", s.serveAPI)
 	mux.Handle("GET /{$}", s.owner(http.HandlerFunc(s.servePage)))
+	mux.Handle("GET /omakase.css", s.owner(http.HandlerFunc(serveCSS)))
 	mux.Handle("GET /api/state", s.owner(http.HandlerFunc(s.serveState)))
 	mux.Handle("GET /api/models", s.owner(http.HandlerFunc(s.serveModels)))
 	mux.Handle("POST /api/source", s.owner(s.ownerWrite(http.HandlerFunc(s.serveSave))))
@@ -168,6 +188,12 @@ func (s *Server) servePage(w http.ResponseWriter, r *http.Request) {
 	w.Write(b)
 }
 
+func serveCSS(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/css; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Write(omakaseCSS)
+}
+
 func (s *Server) serveState(w http.ResponseWriter, r *http.Request) {
 	v := s.mgr.State()
 	v.AgentTokenSet = s.agentToken != ""
@@ -248,7 +274,7 @@ func securityHeaders(next http.Handler) http.Handler {
 		h.Set("Referrer-Policy", "no-referrer")
 		if !strings.HasPrefix(r.URL.Path, "/v1/") {
 			h.Set("X-Frame-Options", "DENY")
-			h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+			h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 		}
 		next.ServeHTTP(w, r)
 	})

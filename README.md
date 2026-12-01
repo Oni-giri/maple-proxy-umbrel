@@ -36,6 +36,15 @@ Image: `ghcr.io/oni-giri/maple-proxy-umbrel:<version>` (linux/amd64, linux/arm64
   Writes also require `X-Forwarded-Proto: https`, a JSON body and a same-origin `Origin`.
   No endpoint returns a saved secret.
 
+## Setup page
+
+The page follows the [Omakase](https://github.com/Oni-giri/omakase-design) design system,
+vendored in `ui/omakase` (version in `ui/omakase/VERSION`; update by re-running its
+`skill/omakase/install.sh ui/omakase`). It has a Light / Dark / Auto theme switch remembered per
+browser. The stylesheet is served at `/omakase.css` without its Google Fonts import, so the
+owner's browser never contacts Google; Inter is used when installed locally, otherwise the
+system font. Run `node ui/omakase/scripts/check.mjs ui` after changing the page.
+
 ## Configuration
 
 | Variable | Default | Meaning |
