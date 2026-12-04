@@ -198,8 +198,13 @@ func TestLocalSaveSwapRestartAndClientSwitch(t *testing.T) {
 	}
 
 	// Token gate and swap.
-	if w := e.api(""); w.Code != 401 {
-		t.Fatalf("no token = %d", w.Code)
+	// Unauthenticated GET /v1/models returns Maple's public list (using the
+	// saved key), while inference routes and wrong tokens still get 401.
+	if w := e.api(""); w.Code != 200 || !strings.Contains(w.Body.String(), `"gpt-oss-120b"`) {
+		t.Fatalf("unauthenticated GET /v1/models = %d %s", w.Code, w.Body)
+	}
+	if w := e.do("POST", "/v1/chat/completions", "10.21.0.57", nil, `{}`); w.Code != 401 {
+		t.Fatalf("unauthenticated POST /v1/chat/completions = %d, want 401", w.Code)
 	}
 	if w := e.api("wrong"); w.Code != 401 {
 		t.Fatalf("wrong token = %d", w.Code)
@@ -441,5 +446,88 @@ func TestOmakaseStylesheet(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Fatalf("page lacks %s", want)
 		}
+	}
+}
+
+func TestUnauthenticatedModelsInClientModeAndUI(t *testing.T) {
+	e := newEnv(t, testCredKey, "")
+	var calls atomic.Int32
+	e.mgr.SetAnonymousModelsFetcher(func(ctx context.Context) ([]byte, error) {
+		calls.Add(1)
+		return []byte(`{"object":"list","data":[{"id":"deepseek-v4-1-flash"},{"id":"gpt-oss-120b"}]}`), nil
+	})
+
+	// Unauthenticated GET /v1/models works in client mode (both absent and empty Bearer).
+	w := e.api("")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"deepseek-v4-1-flash"`) {
+		t.Fatalf("unauthenticated /v1/models = %d %s", w.Code, w.Body)
+	}
+	w2 := e.do("GET", "/v1/models", "10.21.0.57", map[string]string{"Authorization": "Bearer "}, "")
+	if w2.Code != 200 || !strings.Contains(w2.Body.String(), `"gpt-oss-120b"`) {
+		t.Fatalf("empty Bearer /v1/models = %d %s", w2.Code, w2.Body)
+	}
+	// Cache should have coalesced the second request without another fetch.
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("anonymous fetcher called %d times, want 1", got)
+	}
+
+	// Owner UI /api/models also lists models in client mode (unverified).
+	uiResp := e.do("GET", "/api/models", ownerIP, nil, "")
+	if uiResp.Code != 200 {
+		t.Fatalf("/api/models in client mode = %d %s", uiResp.Code, uiResp.Body)
+	}
+	var parsed struct {
+		Models   []string `json:"models"`
+		Verified bool     `json:"verified"`
+	}
+	if err := json.Unmarshal(uiResp.Body.Bytes(), &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if parsed.Verified || len(parsed.Models) != 2 || parsed.Models[0] != "deepseek-v4-1-flash" {
+		t.Fatalf("unexpected /api/models payload: %+v", parsed)
+	}
+
+	// Explicit invalid credential on GET /v1/models is still rejected (forwarded to Maple).
+	if w := e.api("bad-client-key"); w.Code != 401 {
+		t.Fatalf("bad client key = %d, want 401", w.Code)
+	}
+
+	// Non-GET on /v1/models and other /v1 routes are NOT served anonymously.
+	if w := e.do("POST", "/v1/models", "10.21.0.57", nil, ""); w.Code != 401 {
+		t.Fatalf("POST /v1/models without auth = %d, want 401", w.Code)
+	}
+}
+
+func TestPublicModelsCacheStaleFallbackAndSavedMode(t *testing.T) {
+	e := newEnv(t, testCredKey, "")
+	now := time.Now()
+	e.mgr.modelsCache.now = func() time.Time { return now }
+
+	var fail atomic.Bool
+	e.mgr.SetAnonymousModelsFetcher(func(ctx context.Context) ([]byte, error) {
+		if fail.Load() {
+			return nil, fmt.Errorf("upstream down")
+		}
+		return []byte(`{"object":"list","data":[{"id":"m1"}]}`), nil
+	})
+
+	if w := e.api(""); w.Code != 200 || !strings.Contains(w.Body.String(), `"m1"`) {
+		t.Fatalf("initial fetch = %d %s", w.Code, w.Body)
+	}
+
+	// Expire cache and simulate failure: stale cached response is served.
+	now = now.Add(DefaultModelsCacheTTL + time.Second)
+	fail.Store(true)
+	if w := e.api(""); w.Code != 200 || !strings.Contains(w.Body.String(), `"m1"`) {
+		t.Fatalf("stale fallback = %d %s", w.Code, w.Body)
+	}
+
+	// Saving a local key warms the cache with Maple Proxy's response and /api/models reports verified=true.
+	if w := e.save(t, `{"mode":"local","mapleKey":"`+goodMaple+`"}`); w.Code != 200 {
+		t.Fatalf("save = %d %s", w.Code, w.Body)
+	}
+	uiResp := e.do("GET", "/api/models", ownerIP, nil, "")
+	if uiResp.Code != 200 || !strings.Contains(uiResp.Body.String(), `"verified":true`) {
+		t.Fatalf("/api/models in saved mode = %d %s", uiResp.Code, uiResp.Body)
 	}
 }

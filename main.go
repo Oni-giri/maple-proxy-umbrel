@@ -32,6 +32,9 @@ func main() {
 	dataDir := env("DATA_DIR", "/data")
 	ownerIP := env("OWNER_SOURCE_IP", "10.21.0.1")
 	onUmbrel := env("INFISICAL_ON_UMBREL_URL", DefaultInfisicalOnUmbrelURL)
+	modelsBin := env("MAPLE_MODELS_BIN", DefaultMapleModelsBin)
+	backendURL := env("MAPLE_BACKEND_URL", DefaultMapleBackendURL)
+	pcr0Env := env("MAPLE_PCR0_ENVIRONMENT", DefaultMaplePCR0Env)
 
 	// Both secrets arrive as files (Compose secrets), so neither shows up in
 	// the container's environment or `docker inspect`.
@@ -50,6 +53,7 @@ func main() {
 	defer stop()
 
 	mgr := NewManager(store, upstream, onUmbrel)
+	mgr.SetAnonymousModelsFetcher(ExecModelsFetcher(modelsBin, backendURL, pcr0Env))
 	mgr.Start(ctx)
 
 	srv, err := NewServer(mgr, upstream, agentToken, ownerIP)

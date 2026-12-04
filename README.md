@@ -13,6 +13,14 @@ Image: `ghcr.io/oni-giri/maple-proxy-umbrel:<version>` (linux/amd64, linux/arm64
 
 - **`/v1/models`, `/v1/chat/completions`, `/v1/embeddings`, `/v1/systemone`** are forwarded to
   Maple Proxy, streamed without buffering. Every other `/v1` path returns 404.
+- **Unauthenticated `GET /v1/models`:** callers that omit `Authorization` (or send an empty
+  `Bearer` header) receive Maple's live OpenAI-compatible model list in every mode, cached in
+  memory for 5 minutes. In saved/Infisical modes it queries Maple Proxy with the active key;
+  in client mode (or before Infisical answers) it uses a bundled `maple-models` helper built
+  on `maple-sdk` that queries Maple's attested Transport V2 `/v1/models` route anonymously.
+  Requests that include an `Authorization` credential still validate it normally, and all
+  inference routes always require authentication. The owner setup page also lists models in
+  every mode.
 - **Key sources**, chosen by the owner on the setup page:
   - *Clients provide their own key* (default): the client's `Authorization` header passes
     through. Nothing is stored.
@@ -56,6 +64,9 @@ system font. Run `node ui/omakase/scripts/check.mjs ui` after changing the page.
 | `CREDENTIAL_KEY_FILE` | `/run/secrets/credential_key` | 64 hex chars, derived from the device seed |
 | `AGENT_TOKEN_FILE` | `/run/secrets/agent_token` | Token agents send on `/v1` |
 | `INFISICAL_ON_UMBREL_URL` | `http://yakitori-infisical_backend_1:8080` | Infisical on the same Umbrel |
+| `MAPLE_BACKEND_URL` | `https://enclave.trymaple.ai` | Maple backend URL for anonymous `/v1/models` |
+| `MAPLE_PCR0_ENVIRONMENT` | `production` | PCR0 trust roots (`production` or `development`) |
+| `MAPLE_MODELS_BIN` | `/maple-models` | Path to the bundled anonymous models helper |
 
 Both secrets are read from files (Compose `secrets:`), so they are not in the container's
 environment or `docker inspect`. Without a credential key, saving is disabled and client keys

@@ -31,6 +31,8 @@ type Manager struct {
 	upstream    string // Maple Proxy base URL
 	onUmbrelURL string
 	httpc       *http.Client
+	anonFetch   ModelsFetcher
+	modelsCache *modelsCache
 
 	mu        sync.RWMutex
 	cfg       *SourceConfig // active config (nil = client mode)
@@ -50,9 +52,18 @@ func NewManager(store *Store, upstream, onUmbrelURL string) *Manager {
 		upstream:    strings.TrimRight(upstream, "/"),
 		onUmbrelURL: onUmbrelURL,
 		httpc:       &http.Client{Timeout: 30 * time.Second},
+		modelsCache: newModelsCache(DefaultModelsCacheTTL),
 		status:      StatusClient,
 		wake:        make(chan struct{}, 1),
 	}
+}
+
+// SetAnonymousModelsFetcher installs the fallback fetcher used to list Maple
+// models without an API key (e.g. in client mode).
+func (m *Manager) SetAnonymousModelsFetcher(fn ModelsFetcher) {
+	m.mu.Lock()
+	m.anonFetch = fn
+	m.mu.Unlock()
 }
 
 // Start loads the saved source and, for Infisical, keeps the key fresh.
@@ -296,17 +307,25 @@ func (m *Manager) ListModels(ctx context.Context, key string) (int, error) {
 }
 
 func (m *Manager) Models(ctx context.Context, key string) ([]Model, error) {
+	_, ms, err := m.ModelsRaw(ctx, key)
+	return ms, err
+}
+
+// ModelsRaw calls Maple Proxy's /v1/models with key and returns both the raw
+// JSON payload and the parsed model IDs. Successful responses also warm the
+// public models cache.
+func (m *Manager) ModelsRaw(ctx context.Context, key string) ([]byte, []Model, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, m.upstream+"/v1/models", nil)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+key)
 	resp, err := m.httpc.Do(req)
 	if err != nil {
-		return nil, errors.New("Maple Proxy did not answer")
+		return nil, nil, errors.New("Maple Proxy did not answer")
 	}
 	defer resp.Body.Close()
-	data, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	data, _ := io.ReadAll(io.LimitReader(resp.Body, maxModelsBodyBytes))
 	var out struct {
 		Data  []Model `json:"data"`
 		Error *struct {
@@ -319,12 +338,56 @@ func (m *Manager) Models(ctx context.Context, key string) ([]Model, error) {
 		if out.Error != nil {
 			msg = out.Error.Message
 		}
-		return nil, fmt.Errorf("HTTP %d%s", resp.StatusCode, suffix(truncate(redact(msg, key), 200)))
+		return nil, nil, fmt.Errorf("HTTP %d%s", resp.StatusCode, suffix(truncate(redact(msg, key), 200)))
 	}
 	if out.Data == nil {
-		return nil, errors.New("unexpected model list")
+		return nil, nil, errors.New("unexpected model list")
 	}
-	return out.Data, nil
+	m.modelsCache.Set(data)
+	return data, out.Data, nil
+}
+
+// PublicModelsRaw returns Maple's OpenAI-compatible /v1/models JSON without
+// requiring a caller credential. When a saved Maple key is active it queries
+// Maple Proxy directly; otherwise it falls back to the anonymous attested
+// fetcher. Results are cached briefly in memory.
+func (m *Manager) PublicModelsRaw(ctx context.Context) ([]byte, error) {
+	return m.modelsCache.Get(ctx, func(fctx context.Context) ([]byte, error) {
+		key, clientMode, _ := m.ActiveKey()
+		m.mu.RLock()
+		anon := m.anonFetch
+		m.mu.RUnlock()
+		if !clientMode && key != "" {
+			raw, _, err := m.ModelsRaw(fctx, key)
+			if err == nil {
+				return raw, nil
+			}
+			if anon == nil {
+				return nil, err
+			}
+			log.Printf("public models fetch via saved key failed, falling back to anonymous fetch: %v", err)
+		}
+		if anon == nil {
+			return nil, errors.New("Maple model listing without a key is unavailable")
+		}
+		raw, err := anon(fctx)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := parseModelsJSON(raw); err != nil {
+			return nil, err
+		}
+		return raw, nil
+	})
+}
+
+// PublicModels returns the parsed model IDs from PublicModelsRaw.
+func (m *Manager) PublicModels(ctx context.Context) ([]Model, error) {
+	raw, err := m.PublicModelsRaw(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return parseModelsJSON(raw)
 }
 
 func redact(s, secret string) string {

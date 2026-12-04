@@ -195,7 +195,7 @@
         <div class="om-card-h"><h2 class="om-card-t" id="modelsTitle">Models</h2><span class="om-hint" id="modelsCount" style="margin-left:auto"></span></div>
         <div class="om-card-b">
           <ul class="mp-models om-mono" id="models" hidden></ul>
-          <p class="om-hint" id="modelsEmpty" style="margin:0">No key is saved here, so the list comes from each client's own key.</p>
+          <p class="om-hint" id="modelsEmpty" style="margin:0">Loading available models…</p>
         </div>
       </section>
 
@@ -351,8 +351,18 @@
     } else {
       ul.hidden = true; empty.hidden = false;
       $("modelsCount").textContent = "";
-      empty.textContent = err || "No key is saved here, so the list comes from each client's own key.";
+      empty.textContent = err || "No models returned by Maple.";
     }
+  }
+
+  function loadPublicModels() {
+    return fetch("/api/models", { cache: "no-store" })
+      .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { r: r, j: j }; }); })
+      .then(function (x) {
+        if (!x.r.ok) { renderModels(null, x.j.error || "Could not load models from Maple."); return; }
+        renderModels(x.j.models);
+      })
+      .catch(function () { renderModels(null, "Could not load models from Maple."); });
   }
 
   function load(keepForm) {
@@ -380,9 +390,9 @@
         : "Use the app password umbrelOS shows for Maple Proxy. It only works on the model API, never on this page, and your Maple key stays on this Umbrel.";
       render();
       renderDetails(s);
-      if (s.status === "client") { setStatus("open", "Clients bring their own key"); renderModels(null); return; }
-      if (s.status === "locked") { setStatus("ret", "Saved key cannot be decrypted"); renderModels(null, "Choose a key source again to list models."); return; }
-      if (s.status === "unavailable") { setStatus("prog", "Waiting for Infisical"); renderModels(null, "Models appear once Infisical answers."); return; }
+      if (s.status === "client") { setStatus("open", "Clients bring their own key"); return loadPublicModels(); }
+      if (s.status === "locked") { setStatus("ret", "Saved key cannot be decrypted"); return loadPublicModels(); }
+      if (s.status === "unavailable") { setStatus("prog", "Waiting for Infisical"); return loadPublicModels(); }
       setStatus("prog", "Checking with Maple");
       return fetch("/api/models", { cache: "no-store" }).then(function (r) { return r.json().then(function (j) { return { r: r, j: j }; }); }).then(function (x) {
         if (!x.r.ok) { setStatus("ret", "Maple rejected the key"); renderModels(null, (x.j.error || "Maple did not list models.") + " Check the key and your Maple API credits."); return; }

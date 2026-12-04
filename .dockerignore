@@ -2,4 +2,7 @@
 !go.mod
 !*.go
 !ui/
+!maple-models/Cargo.toml
+!maple-models/Cargo.lock
+!maple-models/src/
 *_test.go

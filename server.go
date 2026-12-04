@@ -143,6 +143,13 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusNotFound, "Not found.", "invalid_request_error", "")
 		return
 	}
+	// Allow unauthenticated GET /v1/models so OpenAI clients and model pickers
+	// can discover Maple's public model list without sending an API key. Any
+	// request that includes credentials still goes through normal validation.
+	if r.Method == http.MethodGet && r.URL.Path == "/v1/models" && !hasAuthCredential(r.Header.Get("Authorization")) {
+		s.servePublicModels(w, r)
+		return
+	}
 	key, clientMode, status := s.mgr.ActiveKey()
 	if clientMode {
 		// Upstream's per-request mode: the client's own Maple key passes
@@ -167,6 +174,26 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	r.Header.Set("Authorization", "Bearer "+key)
 	s.proxy.ServeHTTP(w, r)
+}
+
+func hasAuthCredential(header string) bool {
+	h := strings.TrimSpace(header)
+	if h == "" || strings.EqualFold(h, "Bearer") {
+		return false
+	}
+	return true
+}
+
+func (s *Server) servePublicModels(w http.ResponseWriter, r *http.Request) {
+	raw, err := s.mgr.PublicModelsRaw(r.Context())
+	if err != nil {
+		writeAPIError(w, http.StatusBadGateway, "Could not fetch models from Maple.", "server_error", "")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	w.Write(raw)
 }
 
 func tokenMatches(header, token string) bool {
@@ -202,11 +229,17 @@ func (s *Server) serveState(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) serveModels(w http.ResponseWriter, r *http.Request) {
 	key, clientMode, _ := s.mgr.ActiveKey()
-	if clientMode || key == "" {
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "No saved key is active."})
-		return
+	var (
+		models   []Model
+		err      error
+		verified bool
+	)
+	if !clientMode && key != "" {
+		models, err = s.mgr.Models(r.Context(), key)
+		verified = err == nil
+	} else {
+		models, err = s.mgr.PublicModels(r.Context())
 	}
-	models, err := s.mgr.Models(r.Context(), key)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return
@@ -215,7 +248,7 @@ func (s *Server) serveModels(w http.ResponseWriter, r *http.Request) {
 	for _, m := range models {
 		ids = append(ids, m.ID)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"models": ids})
+	writeJSON(w, http.StatusOK, map[string]any{"models": ids, "verified": verified})
 }
 
 func (s *Server) serveSave(w http.ResponseWriter, r *http.Request) {

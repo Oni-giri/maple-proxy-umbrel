@@ -1,0 +1,19 @@
+[package]
+name = "maple-models"
+version = "0.1.0"
+edition = "2021"
+description = "Fetches Maple's public /v1/models list over an attested Transport V2 session"
+
+[dependencies]
+maple-sdk = "5.0.0"
+tokio = { version = "1", features = ["rt", "macros", "time"] }
+http = "1"
+bytes = "1"
+futures = "0.3"
+serde_json = "1"
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+strip = true
+codegen-units = 1
